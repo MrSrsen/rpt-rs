@@ -261,3 +261,55 @@ pub(crate) fn for_record(rtype: u16, schema: u16, dialect: Dialect) -> Option<&'
     }
     set(dialect).iter().copied().find(|t| t.rtype == rtype)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::field_table::table::Presence;
+
+    /// A repeat stops where its record's content ends only if every row reads at least one byte:
+    /// a body that can read nothing would run its count out in full, pushing an empty row each
+    /// time. Under a count of a byte or a word that is bounded; under a long it is four billion
+    /// rows, so a long-counted body must carry a field that every row reads.
+    #[test]
+    fn a_long_counted_repeat_reads_bytes_on_every_row() {
+        fn counted_by_a_short(kind: Kind) -> bool {
+            matches!(
+                kind,
+                Kind::U8 | Kind::I8 | Kind::U16Be | Kind::I16Be | Kind::VarU16
+            )
+        }
+        fn reads_bytes(f: &Field) -> bool {
+            matches!(f.presence, Presence::Always)
+                && !matches!(f.kind, Kind::Repeat { .. } | Kind::Skip(0))
+        }
+        fn walk(table: &str, fields: &'static [Field], unbounded: &mut Vec<String>) {
+            for f in fields {
+                let Kind::Repeat { count, body } = f.kind else {
+                    continue;
+                };
+                if let Count::FromField(name) = count {
+                    let counter = fields
+                        .iter()
+                        .find(|c| c.name == name)
+                        .unwrap_or_else(|| panic!("{table}.{}: no count field `{name}`", f.name));
+                    if !counted_by_a_short(counter.kind) && !body.iter().any(reads_bytes) {
+                        unbounded.push(format!("{table}.{}", f.name));
+                    }
+                }
+                walk(table, body, unbounded);
+            }
+        }
+
+        let mut unbounded = Vec::new();
+        for table in ALL
+            .iter()
+            .chain(QE_ALL)
+            .chain(CATALOG_ALL)
+            .chain(REPORT_PARAMETERS_ALL)
+        {
+            walk(table.name, table.fields, &mut unbounded);
+        }
+        assert!(unbounded.is_empty(), "{unbounded:?}");
+    }
+}

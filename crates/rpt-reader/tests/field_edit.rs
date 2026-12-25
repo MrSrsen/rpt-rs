@@ -159,6 +159,31 @@ fn a_field_that_decides_what_follows_it_is_refused_but_can_be_forced() {
         .is_ok());
 }
 
+/// A count is read from the file and trusted no further than the content it counts: a report whose
+/// `ReportRoot` claims four billion embedded streams opens, reading the streams it holds, instead of
+/// reserving memory for the ones it claims.
+#[test]
+fn a_report_that_overstates_a_count_opens_without_reserving_for_it() {
+    let report_root = RecordTag(0x0064);
+    let bytes = blank()
+        .patch_record_field_with(
+            report_root,
+            0,
+            "stream_count",
+            &FieldEdit::Int(i64::from(u32::MAX)),
+            rpt_reader::EditPolicy::Forced,
+        )
+        .expect("a forced edit writes the count");
+
+    let rpt = reopen(&bytes);
+    assert_eq!(
+        rpt.record_field(report_root, 0, "stream_count")
+            .expect("the root keeps its count")
+            .value,
+        rpt_reader::fields::FieldValue::Uint(u32::MAX)
+    );
+}
+
 /// A field the record's table does not name is refused, and the refusal says what it does name.
 #[test]
 fn an_unnamed_field_is_refused() {
