@@ -761,7 +761,9 @@ fn read_fields(
                     // negative count is no rows.
                     Count::FromField(name) => row.num(name).max(0) as usize,
                 };
-                let mut rows = Vec::with_capacity(n);
+                // The count comes from the file and may claim billions of rows the record cannot
+                // hold, so the vector grows with the rows actually read rather than reserving `n`.
+                let mut rows = Vec::new();
                 let mut ok = true;
                 for i in 0..n {
                     let mut inner = Row::declaring(body);
@@ -1206,6 +1208,41 @@ mod tests {
         assert!(r.exact() && r.complete);
         assert_eq!(r.row.i("count"), -1);
         assert!(r.row.seq("rows").is_empty());
+    }
+
+    /// A count is a value read from the file, not a promise the content keeps: a count of
+    /// `u32::MAX` over one row of content reads that row, stops where the record ends, and reserves
+    /// no room for the four billion rows it claims (a lazily committing allocator would let such a
+    /// reservation pass unnoticed, so the test reads the capacity rather than waiting for a crash).
+    #[test]
+    fn a_count_larger_than_the_content_stops_at_its_end() {
+        const BODY: &[Field] = &[Field::new("v", Kind::U8)];
+        const T: Table = Table {
+            dialect: Dialect::Contents,
+            rtype: 0x7ff2,
+            name: "OverstatedCount",
+            fields: &[
+                Field::new("count", Kind::U32Be),
+                Field::new(
+                    "rows",
+                    Kind::Repeat {
+                        count: Count::FromField("count"),
+                        body: BODY,
+                    },
+                ),
+            ],
+        };
+        let bytes = [0xff, 0xff, 0xff, 0xff, 7];
+        let r = read_strings(&T, &content(&bytes), StringFormat::Enhanced);
+        assert!(!r.complete && r.stop.ended);
+        assert_eq!(r.row.u("count"), u32::MAX);
+        let Some(Cell::Seq(rows)) = r.row.get("rows") else {
+            panic!("the repeat keeps the rows it read");
+        };
+        // The row read, then the one the record ended in.
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].u("v"), 7);
+        assert!(rows.capacity() <= bytes.len(), "{}", rows.capacity());
     }
 
     /// A record newer than the newest layout known for its type is refused, not decoded at the

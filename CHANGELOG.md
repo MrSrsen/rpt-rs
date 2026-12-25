@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 WIP.
 
+### Fixed
+
+- `rpt-reader`: a field-table repeat no longer reserves memory for the count its record states. The count is read
+  from the file, and a record claiming billions of rows made the reader request tens of gigabytes before reading
+  the first one; the rows now grow as they are read, and the walk stops where the record's content ends
+  ([#37](https://github.com/MrSrsen/rpt-rs/issues/37)).
+
 ## [0.4.0]
 
 More than 340 tracked issues went into this release.
